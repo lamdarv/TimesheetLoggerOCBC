@@ -1,4 +1,25 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+Aplikasi pencatat timesheet harian (kerja/sakit/cuti/alfa) untuk OCBC, dengan ekspor Excel template "Format Timesheet 79" dan asisten AI bertenaga Gemini.
+
+## Asisten AI (chat)
+
+Tombol 💬 di pojok kanan bawah membuka asisten chat. Contoh perintah:
+
+- `masukkin backlog "Pengerjaan Testing Hampton A pada tanggal 15 Oktober 2026 selama 8 jam dari jam 08.00 hingga 17.00"`
+- `rekap jam kerja bulan Oktober 2026`
+- `ubah task 15 Oktober jadi totalnya 6 jam`
+- `hapus task tanggal 15 Oktober`
+
+Perubahan data (tambah/ubah/hapus) **tidak langsung disimpan** — asisten menampilkan kartu preview dan menunggu kamu menekan **Konfirmasi**.
+
+Cara kerja: `src/app/api/chat/route.ts` memakai Gemini function calling. Tool baca (list/rekap) dijalankan langsung ke database; tool tulis hanya menyiapkan `pendingAction` yang dikirim balik ke `src/components/ChatAssistant.tsx` untuk preview, lalu konfirmasi memanggil endpoint `/api/tasks` yang sudah ada.
+
+### Setup Gemini
+
+1. Ambil API key gratis di [aistudio.google.com](https://aistudio.google.com) → *Get API key*.
+2. Salin `.env.example` ke `.env.local` lalu isi `GEMINI_API_KEY`.
+3. Di Vercel: `npx vercel env add GEMINI_API_KEY production` lalu deploy ulang.
+
+Free tier Gemini berkuota **per model per project** (bisa hanya 20 request/hari per model). Karena itu route chat otomatis mencoba beberapa model berurutan saat satu model kena limit harian. Untuk memaksa satu model, set `GEMINI_MODEL` (contoh: `gemini-3.5-flash-lite`).
 
 ## Getting Started
 

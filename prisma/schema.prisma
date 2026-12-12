@@ -1,0 +1,34 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Task {
+  id                String   @id @default(uuid())
+  date              DateTime @db.Date
+  start_time        String
+  end_time          String
+  total_hours       Float
+  remarks           String   @db.Text
+  attendance_status String
+}
+
+model Settings {
+  id                   String  @id @default("1")
+  consultant_name      String  @default("Lamda Richo Vanjaya Sumaryadi")
+  position             String  @default("IT System Analyst - OCBC")
+  signature_image_path String? @db.Text
+}
+
+model Holiday {
+  id          String   @id @default(uuid())
+  date        DateTime @unique @db.Date
+  name        String
+  type        String   @default("national") // "national" (libur nasional/cuti bersama) or "custom" (libur internal/khusus)
+  description String?  @db.Text
+  created_at  DateTime @default(now())
+}

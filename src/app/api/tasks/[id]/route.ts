@@ -1,12 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
 
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { id } = await params;
+    const existing = await prisma.task.findFirst({
+      where: { id, user_id: user.id },
+    });
+
+    if (!existing) {
+      return NextResponse.json(
+        { success: false, error: "Task not found" },
+        { status: 404 }
+      );
+    }
+
     const body = await request.json();
     const { date, start_time, end_time, total_hours, remarks, attendance_status } = body;
 
@@ -34,11 +49,21 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { id } = await params;
-    await prisma.task.delete({
-      where: { id },
+    const deleted = await prisma.task.deleteMany({
+      where: { id, user_id: user.id },
     });
+
+    if (deleted.count === 0) {
+      return NextResponse.json(
+        { success: false, error: "Task not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({ success: true, message: "Task deleted successfully" });
   } catch (error: unknown) {

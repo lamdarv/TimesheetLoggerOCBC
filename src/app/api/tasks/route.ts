@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const startDateParam = searchParams.get("startDate");
@@ -9,13 +13,13 @@ export async function GET(request: NextRequest) {
     const month = searchParams.get("month");
     const year = searchParams.get("year");
 
-    let whereClause = {};
+    let dateFilter = {};
     if (startDateParam && endDateParam) {
       const [sy, sm, sd] = startDateParam.split("-").map(Number);
       const [ey, em, ed] = endDateParam.split("-").map(Number);
       const start = new Date(Date.UTC(sy, sm - 1, sd, 0, 0, 0, 0));
       const end = new Date(Date.UTC(ey, em - 1, ed, 23, 59, 59, 999));
-      whereClause = {
+      dateFilter = {
         date: {
           gte: start,
           lte: end,
@@ -26,7 +30,7 @@ export async function GET(request: NextRequest) {
       const y = parseInt(year, 10);
       const startDate = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0));
       const endDate = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
-      whereClause = {
+      dateFilter = {
         date: {
           gte: startDate,
           lte: endDate,
@@ -35,7 +39,10 @@ export async function GET(request: NextRequest) {
     }
 
     const tasks = await prisma.task.findMany({
-      where: whereClause,
+      where: {
+        user_id: user.id,
+        ...dateFilter,
+      },
       orderBy: {
         date: "asc",
       },
@@ -50,6 +57,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const body = await request.json();
 
@@ -72,6 +82,7 @@ export async function POST(request: NextRequest) {
           const dateStr = String(t.date).slice(0, 10);
           const [y, m, d] = dateStr.split("-").map(Number);
           return {
+            user_id: user.id,
             date: new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0)),
             start_time: t.start_time || "",
             end_time: t.end_time || "",
@@ -117,6 +128,7 @@ export async function POST(request: NextRequest) {
 
     const task = await prisma.task.create({
       data: {
+        user_id: user.id,
         date: taskDate,
         start_time: start_time || "",
         end_time: end_time || "",
@@ -135,6 +147,9 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
@@ -143,9 +158,13 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ success: false, error: "Task ID is required" }, { status: 400 });
     }
 
-    await prisma.task.delete({
-      where: { id },
+    const deleted = await prisma.task.deleteMany({
+      where: { id, user_id: user.id },
     });
+
+    if (deleted.count === 0) {
+      return NextResponse.json({ success: false, error: "Task not found" }, { status: 404 });
+    }
 
     return NextResponse.json({ success: true, message: "Task deleted successfully" });
   } catch (error: unknown) {

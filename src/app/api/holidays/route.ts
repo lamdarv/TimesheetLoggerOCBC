@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 // GET /api/holidays -> Fetch all holidays, optionally filter by year
 export async function GET(request: NextRequest) {
+  const { errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const year = searchParams.get("year");
@@ -38,6 +42,9 @@ export async function GET(request: NextRequest) {
 
 // POST /api/holidays -> Add custom holiday or sync national holidays
 export async function POST(request: NextRequest) {
+  const { errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const body = await request.json();
 
@@ -150,6 +157,9 @@ export async function POST(request: NextRequest) {
 
 // DELETE /api/holidays?id=... -> Delete a holiday
 export async function DELETE(request: NextRequest) {
+  const { errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");

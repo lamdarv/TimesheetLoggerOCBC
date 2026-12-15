@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
 import ExcelJS from "exceljs";
 import path from "path";
 import fs from "fs";
 
 export async function GET(request: NextRequest) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     const { searchParams } = new URL(request.url);
     const startDateParam = searchParams.get("startDate");
@@ -13,20 +17,21 @@ export async function GET(request: NextRequest) {
     const year = searchParams.get("year");
     const customPeriod = searchParams.get("period");
 
-    // 1. Fetch settings
+    // 1. Fetch settings for active user
     let settings = await prisma.settings.findUnique({
-      where: { id: "1" },
+      where: { user_id: user.id },
     });
     if (!settings) {
       settings = {
-        id: "1",
-        consultant_name: "Lamda Richo Vanjaya Sumaryadi",
+        id: "default",
+        user_id: user.id,
+        consultant_name: user.username,
         position: "IT System Analyst - OCBC",
         signature_image_path: null,
       };
     }
 
-    // 2. Fetch tasks
+    // 2. Fetch tasks for active user
     let whereClause = {};
     if (startDateParam && endDateParam) {
       const [sy, sm, sd] = startDateParam.split("-").map(Number);
@@ -53,7 +58,10 @@ export async function GET(request: NextRequest) {
     }
 
     const tasks = await prisma.task.findMany({
-      where: whereClause,
+      where: {
+        user_id: user.id,
+        ...whereClause,
+      },
       orderBy: {
         date: "asc",
       },

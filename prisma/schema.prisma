@@ -7,18 +7,35 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model User {
+  id            String    @id @default(uuid())
+  username      String    @unique
+  password_hash String
+  role          String    @default("USER") // "ADMIN" | "USER"
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @updatedAt
+  tasks         Task[]
+  settings      Settings?
+}
+
 model Task {
   id                String   @id @default(uuid())
+  user_id           String
+  user              User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
   date              DateTime @db.Date
   start_time        String
   end_time          String
   total_hours       Float
   remarks           String   @db.Text
   attendance_status String
+
+  @@index([user_id, date])
 }
 
 model Settings {
-  id                   String  @id @default("1")
+  id                   String  @id @default(uuid())
+  user_id              String  @unique
+  user                 User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
   consultant_name      String  @default("Lamda Richo Vanjaya Sumaryadi")
   position             String  @default("IT System Analyst - OCBC")
   signature_image_path String? @db.Text

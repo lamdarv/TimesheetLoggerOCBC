@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { Content, FunctionDeclaration } from "@google/genai";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth";
 
 // Allow the Gemini round-trips to run a bit longer on Vercel
 export const maxDuration = 60;
@@ -168,15 +169,18 @@ function slimTask(t: {
 // Tool implementations (read-only tools actually run, write tools only propose)
 // ---------------------------------------------------------------------------
 
-async function runReadTool(name: string, args: Record<string, unknown>) {
+async function runReadTool(name: string, args: Record<string, unknown>, userId: string) {
   if (name === "list_tasks") {
     const tasks = await prisma.task.findMany({
-      where: rangeWhere(
-        normalizeDate(args.startDate),
-        normalizeDate(args.endDate),
-        typeof args.month === "string" || typeof args.month === "number" ? String(args.month) : undefined,
-        typeof args.year === "string" || typeof args.year === "number" ? String(args.year) : undefined
-      ),
+      where: {
+        user_id: userId,
+        ...rangeWhere(
+          normalizeDate(args.startDate),
+          normalizeDate(args.endDate),
+          typeof args.month === "string" || typeof args.month === "number" ? String(args.month) : undefined,
+          typeof args.year === "string" || typeof args.year === "number" ? String(args.year) : undefined
+        ),
+      },
       orderBy: { date: "asc" },
     });
     return { count: tasks.length, tasks: tasks.map(slimTask) };
@@ -184,12 +188,15 @@ async function runReadTool(name: string, args: Record<string, unknown>) {
 
   if (name === "get_timesheet_summary") {
     const tasks = await prisma.task.findMany({
-      where: rangeWhere(
-        normalizeDate(args.startDate),
-        normalizeDate(args.endDate),
-        typeof args.month === "string" || typeof args.month === "number" ? String(args.month) : undefined,
-        typeof args.year === "string" || typeof args.year === "number" ? String(args.year) : undefined
-      ),
+      where: {
+        user_id: userId,
+        ...rangeWhere(
+          normalizeDate(args.startDate),
+          normalizeDate(args.endDate),
+          typeof args.month === "string" || typeof args.month === "number" ? String(args.month) : undefined,
+          typeof args.year === "string" || typeof args.year === "number" ? String(args.year) : undefined
+        ),
+      },
       orderBy: { date: "asc" },
     });
 
@@ -521,6 +528,9 @@ const toolDeclarations: { functionDeclarations: FunctionDeclaration[] } = {
 // ---------------------------------------------------------------------------
 
 export async function POST(request: NextRequest) {
+  const { user, errorResponse } = await requireAuth();
+  if (errorResponse) return errorResponse;
+
   try {
     if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json(
@@ -643,7 +653,7 @@ export async function POST(request: NextRequest) {
             },
           });
         } else {
-          const result = await runReadTool(call.name || "", args);
+          const result = await runReadTool(call.name || "", args, user.id);
           functionResponses.push({
             functionResponse: {
               name: call.name || "",

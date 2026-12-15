@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import TaskForm, { TaskItem } from "@/components/TaskForm";
 import TaskTable from "@/components/TaskTable";
 import SettingsModal from "@/components/SettingsModal";
 import ExportModal from "@/components/ExportModal";
 import HolidayModal from "@/components/HolidayModal";
+import UserManagementModal from "@/components/UserManagementModal";
 import ChatAssistant from "@/components/ChatAssistant";
 import {
   Download,
@@ -17,6 +19,9 @@ import {
   User,
   Sparkles,
   Calendar,
+  Users,
+  LogOut,
+  Shield,
 } from "lucide-react";
 
 interface SettingsData {
@@ -25,13 +30,22 @@ interface SettingsData {
   signature_image_path: string | null;
 }
 
+interface AuthUser {
+  id: string;
+  username: string;
+  role: "ADMIN" | "USER";
+}
+
 export default function Home() {
+  const router = useRouter();
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState<SettingsData | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isHolidayOpen, setIsHolidayOpen] = useState(false);
+  const [isUsersOpen, setIsUsersOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
 
@@ -44,6 +58,10 @@ export default function Home() {
     try {
       setLoading(true);
       const res = await fetch("/api/tasks");
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
       const json = await res.json();
       if (json.success) {
         setTasks(json.data || []);
@@ -69,9 +87,56 @@ export default function Home() {
   };
 
   useEffect(() => {
-    fetchTasks();
-    fetchSettings();
-  }, []);
+    let cancelled = false;
+
+    const initLoad = async () => {
+      try {
+        const [meRes, tasksRes, settingsRes] = await Promise.all([
+          fetch("/api/auth/me"),
+          fetch("/api/tasks"),
+          fetch("/api/settings"),
+        ]);
+
+        if (cancelled) return;
+
+        if (meRes.status === 401 || tasksRes.status === 401) {
+          router.push("/login");
+          return;
+        }
+
+        const [meJson, tasksJson, settingsJson] = await Promise.all([
+          meRes.json(),
+          tasksRes.json(),
+          settingsRes.json(),
+        ]);
+
+        if (cancelled) return;
+
+        if (meJson.success && meJson.data) setCurrentUser(meJson.data);
+        if (tasksJson.success) setTasks(tasksJson.data || []);
+        if (settingsJson.success && settingsJson.data) setSettings(settingsJson.data);
+      } catch (err) {
+        console.error("Error initializing page:", err);
+        if (!cancelled) showToast("Gagal memuat data", "error");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void initLoad();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.push("/login");
+      router.refresh();
+    }
+  };
 
   const handleDeleteTask = async (id: string) => {
     try {
@@ -141,7 +206,19 @@ export default function Home() {
           </div>
 
           {/* Action Header Buttons */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            {/* Admin User Management Trigger */}
+            {currentUser?.role === "ADMIN" && (
+              <button
+                onClick={() => setIsUsersOpen(true)}
+                className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded-xl transition"
+                title="Kelola Akun Pengguna"
+              >
+                <Users className="w-4 h-4 text-red-500" />
+                <span className="hidden sm:inline">Kelola User</span>
+              </button>
+            )}
+
             {/* Holiday Management Trigger */}
             <button
               onClick={() => setIsHolidayOpen(true)}
@@ -171,6 +248,16 @@ export default function Home() {
               <FileSpreadsheet className="w-4 h-4" />
               <span className="hidden sm:inline">Export to Excel</span>
             </button>
+
+            {/* Logout Button */}
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 bg-zinc-100 dark:bg-zinc-800 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-xl transition"
+              title="Keluar dari akun"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden md:inline">Logout</span>
+            </button>
           </div>
         </div>
       </header>
@@ -183,11 +270,26 @@ export default function Home() {
           
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div className="space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-medium text-red-100">
-                <Sparkles className="w-3.5 h-3.5" /> Active Consultant Profile
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md text-xs font-medium text-red-100">
+                  <Sparkles className="w-3.5 h-3.5" /> Active Consultant Profile
+                </div>
+                {currentUser && (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/25 border border-white/15 text-xs font-medium text-white">
+                    {currentUser.role === "ADMIN" ? (
+                      <Shield className="w-3 h-3 text-amber-300" />
+                    ) : (
+                      <User className="w-3 h-3 text-red-200" />
+                    )}
+                    <span>@{currentUser.username}</span>
+                    <span className="text-[10px] px-1.5 py-0.2 bg-white/15 rounded font-semibold">
+                      {currentUser.role}
+                    </span>
+                  </div>
+                )}
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                {settings?.consultant_name || "Lamda Richo Vanjaya Sumaryadi"}
+                {settings?.consultant_name || currentUser?.username || "Consultant"}
               </h1>
               <div className="flex flex-wrap items-center gap-4 text-xs sm:text-sm text-red-100/90 pt-1">
                 <span className="flex items-center gap-1.5">
@@ -274,6 +376,15 @@ export default function Home() {
         isOpen={isHolidayOpen}
         onClose={() => setIsHolidayOpen(false)}
       />
+
+      {/* Admin User Management Modal */}
+      {currentUser?.role === "ADMIN" && (
+        <UserManagementModal
+          isOpen={isUsersOpen}
+          onClose={() => setIsUsersOpen(false)}
+          currentUserId={currentUser.id}
+        />
+      )}
 
       {/* AI Chat Assistant */}
       <ChatAssistant onDataChanged={fetchTasks} />

@@ -14,7 +14,15 @@ import {
   Maximize2,
   Minimize2,
   ImagePlus,
+  AlertTriangle,
 } from "lucide-react";
+
+type ErrorKind = "quota" | "auth" | "general";
+
+interface ChatError {
+  kind: ErrorKind;
+  message: string;
+}
 
 interface ImageAttachment {
   mimeType: string;
@@ -115,7 +123,7 @@ export default function ChatAssistant({
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ChatError | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -141,7 +149,7 @@ export default function ChatAssistant({
     setError(null);
     const room = MAX_IMAGES - images.length;
     if (room <= 0) {
-      setError(`Maksimal ${MAX_IMAGES} gambar per pesan.`);
+      setError({ kind: "general", message: `Maksimal ${MAX_IMAGES} gambar per pesan.` });
       return;
     }
     try {
@@ -153,7 +161,10 @@ export default function ChatAssistant({
       );
       setImages((prev) => [...prev, ...attachments].slice(0, MAX_IMAGES));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memproses gambar");
+      setError({
+        kind: "general",
+        message: err instanceof Error ? err.message : "Gagal memproses gambar",
+      });
     }
   };
 
@@ -184,7 +195,19 @@ export default function ChatAssistant({
         }),
       });
       const data = await res.json();
-      if (!data.success) throw new Error(data.error || "Gagal memproses pesan");
+      if (!data.success) {
+        const kind: ErrorKind =
+          data.code === "QUOTA_EXHAUSTED" || res.status === 429
+            ? "quota"
+            : data.code === "AUTH_ERROR" || data.code === "NO_API_KEY"
+            ? "auth"
+            : "general";
+        const err = new Error(data.error || "Gagal memproses pesan") as Error & {
+          kind?: ErrorKind;
+        };
+        err.kind = kind;
+        throw err;
+      }
       push({
         role: "assistant",
         text: data.reply,
@@ -192,7 +215,16 @@ export default function ChatAssistant({
         state: data.pendingAction ? "waiting" : undefined,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Terjadi kesalahan");
+      const kind: ErrorKind =
+        (err as { kind?: ErrorKind })?.kind ||
+        (err instanceof TypeError ? "general" : "general");
+      setError({
+        kind,
+        message:
+          err instanceof Error
+            ? err.message
+            : "Terjadi kesalahan saat menghubungi asisten",
+      });
     } finally {
       setBusy(false);
     }
@@ -252,7 +284,10 @@ export default function ChatAssistant({
           : "Task berhasil dihapus ✔️";
       push({ role: "assistant", text: verb });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memproses perubahan");
+      setError({
+        kind: "general",
+        message: err instanceof Error ? err.message : "Gagal memproses perubahan",
+      });
     } finally {
       setBusy(false);
     }
@@ -304,7 +339,40 @@ export default function ChatAssistant({
                 <Sparkles className="w-4 h-4" />
               </div>
               <div>
-                <div className="text-sm font-semibold leading-tight">OCBC Assistant</div>
+                <div className="flex items-center gap-2">
+                  <div className="text-sm font-semibold leading-tight">OCBC Assistant</div>
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                      error?.kind === "quota"
+                        ? "bg-amber-400/90 text-amber-950"
+                        : error?.kind === "auth"
+                        ? "bg-rose-200 text-rose-900"
+                        : "bg-white/15 text-white"
+                    }`}
+                    title={
+                      error?.kind === "quota"
+                        ? "Kuota Gemini sedang habis"
+                        : error?.kind === "auth"
+                        ? "Masalah API key Gemini"
+                        : "Asisten siap digunakan"
+                    }
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        error?.kind === "quota"
+                          ? "bg-amber-800"
+                          : error?.kind === "auth"
+                          ? "bg-rose-700"
+                          : "bg-emerald-400"
+                      }`}
+                    />
+                    {error?.kind === "quota"
+                      ? "Kuota habis"
+                      : error?.kind === "auth"
+                      ? "API key error"
+                      : "Online"}
+                  </span>
+                </div>
                 <div className="text-[11px] text-red-100/90">{subtitle}</div>
               </div>
             </div>
@@ -447,8 +515,35 @@ export default function ChatAssistant({
             )}
 
             {error && (
-              <div className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
-                {error}
+              <div
+                className={`rounded-xl border px-3.5 py-3 text-xs ${
+                  error.kind === "quota"
+                    ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+                    : error.kind === "auth"
+                    ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+                    : "bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300"
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      {error.kind === "quota"
+                        ? "Kuota AI sedang habis / kena rate limit"
+                        : error.kind === "auth"
+                        ? "Masalah API key Gemini"
+                        : "Terjadi kesalahan"}
+                    </div>
+                    <div className="mt-1 leading-relaxed break-words">{error.message}</div>
+                    {error.kind === "quota" && (
+                      <div className="mt-2 pt-2 border-t border-amber-200/70 dark:border-amber-800/70 text-[11px] leading-relaxed opacity-90">
+                        Tips: mulai percakapan baru, kurangi lampiran gambar, atau tunggu beberapa jam sampai kuota
+                        free tier reset. Status akan kembali <span className="font-semibold">Online</span> setelah
+                        berhasil mengirim pesan lagi.
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>

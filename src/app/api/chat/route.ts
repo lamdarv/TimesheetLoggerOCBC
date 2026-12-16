@@ -538,6 +538,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+          code: "NO_API_KEY",
           error:
             "GEMINI_API_KEY belum di-set. Ambil key gratis di https://aistudio.google.com lalu tambahkan ke environment variables.",
         },
@@ -704,10 +705,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+          code: "QUOTA_EXHAUSTED",
           error:
-            "Kuota Gemini untuk hari ini sudah habis. Coba lagi beberapa jam lagi, atau tambahkan model cadangan lewat env GEMINI_MODEL.",
+            "Kuota Gemini free tier sedang habis untuk semua model. Coba lagi beberapa jam lagi, atau gunakan API key dengan kuota lebih besar.",
         },
         { status: 429 }
+      );
+    }
+
+    if (/API_KEY_INVALID|API key not valid|401|403|PERMISSION_DENIED/i.test(message)) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: "AUTH_ERROR",
+          error:
+            "API key Gemini tidak valid atau tidak punya akses. Cek kembali GEMINI_API_KEY di environment variables.",
+        },
+        { status: 401 }
       );
     }
 

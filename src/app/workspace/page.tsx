@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import ChatAssistant from "@/components/ChatAssistant";
 import {
   ArrowLeft,
   Check,
@@ -41,6 +42,13 @@ interface ImportantNote {
 }
 
 type TaskFilter = "all" | "active" | "done";
+
+const WORKSPACE_SUGGESTIONS = [
+  "Perbaiki sintaks SQL query berikut dan jelaskan kesalahannya",
+  "Buatkan query SQL untuk rekap data bulanan",
+  "Bantu jelaskan error kode yang sedang saya hadapi",
+  'Masukkin task "Sprint Planning" hari ini jam 08:30-17:30',
+];
 
 const STATUS_LABEL: Record<DailyTask["status"], string> = {
   TODO: "Todo",
@@ -927,6 +935,15 @@ export default function WorkspacePage() {
           )}
         </section>
       </main>
+
+      <ChatAssistant
+        onDataChanged={() => {
+          fetchTasks();
+          fetchNotes();
+        }}
+        suggestions={WORKSPACE_SUGGESTIONS}
+        subtitle="AI Assistant • Kerja & Timesheet"
+      />
     </div>
   );
 }

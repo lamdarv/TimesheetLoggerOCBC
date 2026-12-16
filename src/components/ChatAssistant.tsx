@@ -53,7 +53,17 @@ const SUGGESTIONS = [
   "Task minggu ini apa saja?",
 ];
 
-export default function ChatAssistant({ onDataChanged }: { onDataChanged: () => void }) {
+interface ChatAssistantProps {
+  onDataChanged: () => void;
+  suggestions?: string[];
+  subtitle?: string;
+}
+
+export default function ChatAssistant({
+  onDataChanged,
+  suggestions = SUGGESTIONS,
+  subtitle = "AI Task & Timesheet Manager",
+}: ChatAssistantProps) {
   const [open, setOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [messages, setMessages] = useState<UIMessage[]>([]);
@@ -218,7 +228,7 @@ export default function ChatAssistant({ onDataChanged }: { onDataChanged: () => 
               </div>
               <div>
                 <div className="text-sm font-semibold leading-tight">OCBC Assistant</div>
-                <div className="text-[11px] text-red-100/90">AI Task & Timesheet Manager</div>
+                <div className="text-[11px] text-red-100/90">{subtitle}</div>
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -251,10 +261,10 @@ export default function ChatAssistant({ onDataChanged }: { onDataChanged: () => 
             {messages.length === 0 && (
               <div className="space-y-3 py-2">
                 <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                  Halo! Saya bisa bantu kelola timesheet harian atau input task secara massal. Coba salah satu instruksi:
+                  Halo! Saya bisa bantu kelola timesheet harian, input task massal, atau bantu pekerjaan lain seperti SQL query dan perbaikan sintaks kode. Coba salah satu instruksi:
                 </div>
                 <div className="grid grid-cols-1 gap-2">
-                  {SUGGESTIONS.map((s) => (
+                  {suggestions.map((s) => (
                     <button
                       key={s}
                       onClick={() => send(s)}
@@ -357,7 +367,7 @@ export default function ChatAssistant({ onDataChanged }: { onDataChanged: () => 
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Tulis instruksi atau prompt Anda di sini... (misal: masukin task tanggal 2-6 Nov jam 08:30-17:30)"
+                placeholder="Tulis instruksi atau prompt Anda di sini... (misal: masukin task tanggal 2-6 Nov jam 08:30-17:30, atau minta bantu perbaiki query SQL)"
                 rows={3}
                 className="w-full p-3 bg-transparent text-sm text-zinc-900 dark:text-zinc-100 outline-none resize-none placeholder:text-zinc-400 dark:placeholder:text-zinc-500 leading-relaxed min-h-[72px] max-h-[160px]"
               />

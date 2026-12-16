@@ -87,6 +87,7 @@ Aturan penting:
 7. Tanggal hari ini selalu ada di bagian "Konteks waktu" di bawah. Pakai itu untuk menafsirkan "hari ini", "kemarin", "besok", "minggu ini".
 8. Balasan akhir selalu bahasa Indonesia, singkat, santai, dan ramah. Kalau ada aksi yang menunggu konfirmasi, katakan dengan sopan bahwa user perlu menekan tombol konfirmasi.
 9. Selain mengelola timesheet, kamu juga asisten teknis umum untuk membantu pekerjaan user: menulis/memperbaiki/mengoptimalkan query SQL, memperbaiki sintaks kode, menjelaskan error, debugging, menyusun dokumentasi, atau menjawab pertanyaan teknis lain. Untuk pertanyaan/permintaan umum seperti ini, jawab langsung dengan teks yang jelas dan bermanfaat TANPA memanggil tools. Jika user meminta revisi query/kode, tampilkan hasil revisinya secara utuh dalam blok kode.
+10. User bisa melampirkan gambar (screenshot error, kode, UI, dokumen, dll). Jika ada gambar, analisis isinya dan gunakan sebagai konteks untuk membantu user.
 
 Catatan konteks aplikasi:
 - Hari libur ditandai otomatis di timesheet: propose_add_batch_tasks otomatis melewati Sabtu dan Minggu kecuali user eksplisit meminta memasukkan akhir pekan.
@@ -546,6 +547,18 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const message: string = typeof body.message === "string" ? body.message.trim() : "";
+    const rawImages: unknown[] = Array.isArray(body.images) ? body.images.slice(0, 4) : [];
+    const images = rawImages
+      .map((img) => img as { mimeType?: unknown; data?: unknown })
+      .filter(
+        (img) =>
+          img &&
+          typeof img.mimeType === "string" &&
+          img.mimeType.startsWith("image/") &&
+          typeof img.data === "string" &&
+          img.data.length > 0
+      )
+      .map((img) => ({ mimeType: img.mimeType as string, data: img.data as string }));
     const history: ChatMessage[] = Array.isArray(body.history)
       ? body.history
           .filter(
@@ -555,7 +568,7 @@ export async function POST(request: NextRequest) {
           .slice(-12)
       : [];
 
-    if (!message) {
+    if (!message && images.length === 0) {
       return NextResponse.json(
         { success: false, error: "Pesan kosong" },
         { status: 400 }
@@ -611,7 +624,15 @@ export async function POST(request: NextRequest) {
       role: m.role,
       parts: [{ text: m.text }],
     }));
-    contents.push({ role: "user", parts: [{ text: message }] });
+    contents.push({
+      role: "user",
+      parts: [
+        { text: message || "Tolong analisis gambar ini dan bantu pekerjaan saya." },
+        ...images.map((img) => ({
+          inlineData: { mimeType: img.mimeType, data: img.data },
+        })),
+      ],
+    });
 
     // Task titles are often quoted ("Weekend Support"); strip quoted spans so
     // a title can never be mistaken for a request to fill in weekend days.

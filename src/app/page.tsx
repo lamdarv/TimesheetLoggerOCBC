@@ -22,6 +22,7 @@ import {
   Users,
   LogOut,
   Shield,
+  Folder,
 } from "lucide-react";
 
 interface SettingsData {
@@ -247,6 +248,16 @@ export default function Home() {
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span className="hidden sm:inline">Export to Excel</span>
+            </button>
+
+            {/* Workspace Trigger */}
+            <button
+              onClick={() => router.push("/workspace")}
+              className="flex items-center gap-2 px-4 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded-xl transition"
+              title="Task & Notes Workspace"
+            >
+              <Folder className="w-4 h-4" />
+              <span className="hidden sm:inline">Workspace</span>
             </button>
 
             {/* Logout Button */}

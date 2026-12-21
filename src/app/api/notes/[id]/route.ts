@@ -3,6 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { parseImages, resolveLabelId } from "@/lib/note-payload";
 
+export const maxDuration = 60;
+
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }

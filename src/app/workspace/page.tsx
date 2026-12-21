@@ -61,6 +61,7 @@ const WORKSPACE_SUGGESTIONS = [
 
 const MAX_NOTE_IMAGES = 3;
 const MAX_NOTE_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_NOTE_IMAGE_DIMENSION = 1600;
 const ALLOWED_NOTE_IMAGE_TYPES = [
   "image/png",
   "image/jpeg",
@@ -118,6 +119,73 @@ function readImageAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function dataUrlByteSize(dataUrl: string): number {
+  const base64 = dataUrl.split(",")[1] || "";
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
+}
+
+function loadImage(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const el = new window.Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Format gambar tidak didukung"));
+    el.src = dataUrl;
+  });
+}
+
+async function compressNoteImage(file: File): Promise<string> {
+  const raw = await readImageAsDataUrl(file);
+  const img = await loadImage(raw);
+  let width = img.naturalWidth || img.width;
+  let height = img.naturalHeight || img.height;
+  if (!width || !height) return raw;
+
+  if (width > MAX_NOTE_IMAGE_DIMENSION || height > MAX_NOTE_IMAGE_DIMENSION) {
+    const scale =
+      MAX_NOTE_IMAGE_DIMENSION / Math.max(width, height);
+    width = Math.round(width * scale);
+    height = Math.round(height * scale);
+  }
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return raw;
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const encode = (target: HTMLCanvasElement, mimeType: string): string => {
+    let out = target.toDataURL(mimeType, 0.82);
+    for (const quality of [0.7, 0.58, 0.45]) {
+      if (dataUrlByteSize(out) <= MAX_NOTE_IMAGE_BYTES) break;
+      out = target.toDataURL(mimeType, quality);
+    }
+    return out;
+  };
+
+  const webpProbe = canvas.toDataURL("image/webp", 0.82);
+  const mimeType = webpProbe.startsWith("data:image/webp")
+    ? "image/webp"
+    : "image/jpeg";
+  let output = encode(canvas, mimeType);
+
+  if (dataUrlByteSize(output) > MAX_NOTE_IMAGE_BYTES) {
+    canvas.width = Math.max(1, Math.round(width * 0.7));
+    canvas.height = Math.max(1, Math.round(height * 0.7));
+    const retryCtx = canvas.getContext("2d");
+    if (retryCtx) {
+      retryCtx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      output = encode(canvas, mimeType);
+    }
+  }
+
+  if (dataUrlByteSize(output) > MAX_NOTE_IMAGE_BYTES) {
+    throw new Error(`${file.name}: ukuran gambar masih melebihi 2 MB`);
+  }
+  return output;
+}
+
 export default function WorkspacePage() {
   const router = useRouter();
 
@@ -150,6 +218,8 @@ export default function WorkspacePage() {
   const [noteIsCode, setNoteIsCode] = useState(false);
   const [noteIsPinned, setNoteIsPinned] = useState(false);
   const [noteImages, setNoteImages] = useState<string[]>([]);
+  const [savingNote, setSavingNote] = useState(false);
+  const [processingNoteImages, setProcessingNoteImages] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const noteFileInputRef = useRef<HTMLInputElement>(null);
@@ -337,21 +407,28 @@ export default function WorkspacePage() {
       setNoteError(`Maksimal ${MAX_NOTE_IMAGES} gambar per catatan.`);
       return;
     }
+    setProcessingNoteImages(true);
     const accepted: string[] = [];
-    for (const file of files.slice(0, room)) {
-      if (!ALLOWED_NOTE_IMAGE_TYPES.includes(file.type.toLowerCase())) {
-        setNoteError("Format gambar harus PNG, JPG, JPEG, atau WEBP.");
-        continue;
+    try {
+      for (const file of files.slice(0, room)) {
+        if (!ALLOWED_NOTE_IMAGE_TYPES.includes(file.type.toLowerCase())) {
+          setNoteError("Format gambar harus PNG, JPG, JPEG, atau WEBP.");
+          continue;
+        }
+        if (file.size > MAX_NOTE_IMAGE_BYTES) {
+          setNoteError(`Ukuran ${file.name} melebihi 2 MB.`);
+          continue;
+        }
+        try {
+          accepted.push(await compressNoteImage(file));
+        } catch (err) {
+          setNoteError(
+            err instanceof Error ? err.message : "Gagal memproses gambar"
+          );
+        }
       }
-      if (file.size > MAX_NOTE_IMAGE_BYTES) {
-        setNoteError(`Ukuran ${file.name} melebihi 2 MB.`);
-        continue;
-      }
-      try {
-        accepted.push(await readImageAsDataUrl(file));
-      } catch (err) {
-        setNoteError(err instanceof Error ? err.message : "Gagal membaca gambar");
-      }
+    } finally {
+      setProcessingNoteImages(false);
     }
     if (accepted.length > 0) {
       setNoteImages((prev) => [...prev, ...accepted].slice(0, MAX_NOTE_IMAGES));
@@ -382,8 +459,11 @@ export default function WorkspacePage() {
   const handleSaveNote = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = noteTitle.trim();
-    if (!title) return;
+    if (!title || savingNote || processingNoteImages) return;
+    setSavingNote(true);
     setNoteError(null);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 65000);
     try {
       const isEdit = Boolean(editingNoteId);
       const res = await fetch(
@@ -401,6 +481,7 @@ export default function WorkspacePage() {
             is_code: noteIsCode,
             is_pinned: noteIsPinned,
           }),
+          signal: controller.signal,
         }
       );
       const data = await res.json();
@@ -409,7 +490,18 @@ export default function WorkspacePage() {
       resetNoteForm();
       await Promise.all([fetchNotes(), fetchLabels()]);
     } catch (err) {
-      setNoteError(err instanceof Error ? err.message : "Gagal menyimpan catatan");
+      if (err instanceof Error && err.name === "AbortError") {
+        setNoteError(
+          "Waktu simpan habis. Periksa koneksi database lalu coba lagi."
+        );
+      } else {
+        setNoteError(
+          err instanceof Error ? err.message : "Gagal menyimpan catatan"
+        );
+      }
+    } finally {
+      clearTimeout(timeout);
+      setSavingNote(false);
     }
   };
 
@@ -867,13 +959,24 @@ export default function WorkspacePage() {
                   <button
                     type="button"
                     onClick={() => noteFileInputRef.current?.click()}
-                    disabled={noteImages.length >= MAX_NOTE_IMAGES}
+                    disabled={
+                      noteImages.length >= MAX_NOTE_IMAGES ||
+                      processingNoteImages
+                    }
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-600 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
                   >
-                    <ImagePlus className="w-3.5 h-3.5" /> Upload Gambar
+                    {processingNoteImages ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ImagePlus className="w-3.5 h-3.5" />
+                    )}
+                    {processingNoteImages
+                      ? "Memproses Gambar..."
+                      : "Upload Gambar"}
                   </button>
                   <span className="text-[11px] text-zinc-500">
-                    {noteImages.length}/{MAX_NOTE_IMAGES} • maks 2 MB • atau Ctrl+V
+                    {noteImages.length}/{MAX_NOTE_IMAGES} • maks 2 MB (dikompres
+                    otomatis) • atau Ctrl+V
                   </span>
                 </div>
                 {noteImages.length > 0 && (
@@ -920,9 +1023,17 @@ export default function WorkspacePage() {
               <div className="flex gap-2">
                 <button
                   type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700"
+                  disabled={savingNote || processingNoteImages}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-50"
                 >
-                  {editingNoteId ? "Simpan Perubahan" : "Simpan Catatan"}
+                  {savingNote && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  {savingNote
+                    ? "Menyimpan..."
+                    : editingNoteId
+                      ? "Simpan Perubahan"
+                      : "Simpan Catatan"}
                 </button>
                 <button
                   type="button"

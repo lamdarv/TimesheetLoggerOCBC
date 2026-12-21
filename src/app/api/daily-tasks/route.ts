@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 
+const VALID_STATUS = ["TODO", "IN_PROGRESS", "BLOCKED", "DONE"];
+const VALID_PRIORITY = ["NORMAL", "URGENT"];
+
 export async function GET(request: NextRequest) {
   try {
     const authResult = await requireAuth();
@@ -14,7 +17,7 @@ export async function GET(request: NextRequest) {
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
-    let whereClause: any = { user_id: user.id };
+    const whereClause: Record<string, unknown> = { user_id: user.id };
 
     if (status) {
       whereClause.status = status;
@@ -23,13 +26,14 @@ export async function GET(request: NextRequest) {
       whereClause.priority = priority;
     }
     if (dateFrom || dateTo) {
-      whereClause.task_date = {};
+      const dateFilter: { gte?: Date; lte?: Date } = {};
       if (dateFrom) {
-        whereClause.task_date.gte = new Date(dateFrom);
+        dateFilter.gte = new Date(dateFrom);
       }
       if (dateTo) {
-        whereClause.task_date.lte = new Date(dateTo);
+        dateFilter.lte = new Date(dateTo);
       }
+      whereClause.task_date = dateFilter;
     }
 
     const dailyTasks = await prisma.dailyTask.findMany({
@@ -39,7 +43,8 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: dailyTasks });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Gagal memuat daily tasks";
+    const message =
+      error instanceof Error ? error.message : "Gagal memuat daily tasks";
     console.error("GET /api/daily-tasks error:", error);
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
@@ -52,11 +57,27 @@ export async function POST(request: NextRequest) {
     const user = authResult.user;
 
     const body = await request.json();
-    const { title, description, status, priority, task_date } = body;
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const description = typeof body.description === "string" ? body.description : "";
+    const status = body.status ?? "TODO";
+    const priority = body.priority ?? "NORMAL";
+    const task_date = body.task_date;
 
     if (!title) {
       return NextResponse.json(
         { success: false, error: "Judul task wajib diisi" },
+        { status: 400 }
+      );
+    }
+    if (!VALID_STATUS.includes(status)) {
+      return NextResponse.json(
+        { success: false, error: "Status task tidak valid" },
+        { status: 400 }
+      );
+    }
+    if (!VALID_PRIORITY.includes(priority)) {
+      return NextResponse.json(
+        { success: false, error: "Prioritas task tidak valid" },
         { status: 400 }
       );
     }
@@ -65,108 +86,21 @@ export async function POST(request: NextRequest) {
       data: {
         user_id: user.id,
         title,
-        description: description || "",
-        status: status || "TODO",
-        priority: priority || "NORMAL",
+        description,
+        status,
+        priority,
         task_date: task_date ? new Date(task_date) : new Date(),
       },
     });
 
-    return NextResponse.json({ success: true, data: dailyTask }, { status: 201 });
+    return NextResponse.json(
+      { success: true, data: dailyTask },
+      { status: 201 }
+    );
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Gagal membuat daily task";
+    const message =
+      error instanceof Error ? error.message : "Gagal membuat daily task";
     console.error("POST /api/daily-tasks error:", error);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
-  }
-}
-
-export async function PATCH(request: NextRequest) {
-  try {
-    const authResult = await requireAuth();
-    if (authResult.errorResponse) return authResult.errorResponse;
-    const user = authResult.user;
-
-    const body = await request.json();
-    const { id, status, priority, title, description } = body;
-
-    if (!id) {
-      return NextResponse.json(
-        { success: false, error: "ID task wajib disediakan" },
-        { status: 400 }
-      );
-    }
-
-    // Validasi ownership
-    const existingTask = await prisma.dailyTask.findFirst({
-      where: { id, user_id: user.id },
-    });
-
-    if (!existingTask) {
-      return NextResponse.json(
-        { success: false, error: "Task tidak ditemukan atau tidak milik Anda" },
-        { status: 404 }
-      );
-    }
-
-    const nextStatus = status || existingTask.status;
-    const updatedTask = await prisma.dailyTask.update({
-      where: { id },
-      data: {
-        status: nextStatus,
-        priority: priority || existingTask.priority,
-        title: title !== undefined ? title : existingTask.title,
-        description: description !== undefined ? description : existingTask.description,
-        completed_at:
-          nextStatus === "DONE"
-            ? existingTask.completed_at || new Date()
-            : null,
-      },
-    });
-
-    return NextResponse.json({ success: true, data: updatedTask });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Gagal memperbarui daily task";
-    console.error("PATCH /api/daily-tasks error:", error);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
-  }
-}
-
-export async function DELETE(request: NextRequest) {
-  try {
-    const authResult = await requireAuth();
-    if (authResult.errorResponse) return authResult.errorResponse;
-    const user = authResult.user;
-
-    const { searchParams } = new URL(request.url);
-    const id = searchParams.get("id");
-
-    if (!id) {
-      return NextResponse.json(
-        { success: false, error: "ID task wajib disediakan" },
-        { status: 400 }
-      );
-    }
-
-    // Validasi ownership
-    const existingTask = await prisma.dailyTask.findFirst({
-      where: { id, user_id: user.id },
-    });
-
-    if (!existingTask) {
-      return NextResponse.json(
-        { success: false, error: "Task tidak ditemukan atau tidak milik Anda" },
-        { status: 404 }
-      );
-    }
-
-    await prisma.dailyTask.delete({
-      where: { id },
-    });
-
-    return NextResponse.json({ success: true, message: "Task dihapus berhasil" });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Gagal menghapus daily task";
-    console.error("DELETE /api/daily-tasks error:", error);
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }

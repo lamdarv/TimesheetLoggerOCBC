@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, requireAdmin } from "@/lib/auth";
+import { ensureDefaultNoteLabels } from "@/lib/note-labels";
 
 export async function GET() {
   const { errorResponse } = await requireAdmin();
@@ -121,6 +122,8 @@ export async function POST(request: NextRequest) {
         },
       },
     });
+
+    await ensureDefaultNoteLabels(created.id);
 
     return NextResponse.json({ success: true, data: created }, { status: 201 });
   } catch (error: unknown) {

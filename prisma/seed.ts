@@ -3,6 +3,13 @@ import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
+const DEFAULT_NOTE_LABELS = [
+  { name: "SQL Query", color: "blue" },
+  { name: "Arahan Atasan", color: "amber" },
+  { name: "UAT / Testing", color: "emerald" },
+  { name: "Lainnya", color: "slate" },
+];
+
 async function main() {
   const adminUsername = (process.env.ADMIN_USERNAME || "admin")
     .trim()
@@ -33,6 +40,16 @@ async function main() {
       },
     });
   }
+
+  await prisma.noteLabel.createMany({
+    data: DEFAULT_NOTE_LABELS.map((label) => ({
+      user_id: admin.id,
+      name: label.name,
+      color: label.color,
+      is_default: true,
+    })),
+    skipDuplicates: true,
+  });
 
   console.log(`Seed selesai. Admin: "${admin.username}" (id: ${admin.id})`);
 }

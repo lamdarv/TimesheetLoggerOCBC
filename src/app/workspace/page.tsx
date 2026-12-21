@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import ChatAssistant from "@/components/ChatAssistant";
+import LabelManagerModal, {
+  labelColorClasses,
+  type NoteLabel,
+} from "@/components/LabelManagerModal";
 import {
   ArrowLeft,
   Check,
@@ -17,6 +21,9 @@ import {
   Calendar,
   AlertTriangle,
   Loader2,
+  ImagePlus,
+  Tag,
+  X,
 } from "lucide-react";
 
 interface DailyTask {
@@ -34,7 +41,9 @@ interface ImportantNote {
   id: string;
   title: string;
   content: string;
-  category: "QUERY" | "BOSS_NOTE" | "TESTING" | "GENERAL";
+  label_id: string | null;
+  label: NoteLabel | null;
+  images: string[];
   is_code: boolean;
   is_pinned: boolean;
   created_at: string;
@@ -50,6 +59,15 @@ const WORKSPACE_SUGGESTIONS = [
   'Masukkin task "Sprint Planning" hari ini jam 08:30-17:30',
 ];
 
+const MAX_NOTE_IMAGES = 3;
+const MAX_NOTE_IMAGE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_NOTE_IMAGE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+];
+
 const STATUS_LABEL: Record<DailyTask["status"], string> = {
   TODO: "Todo",
   IN_PROGRESS: "In Progress",
@@ -62,13 +80,6 @@ const STATUS_STYLE: Record<DailyTask["status"], string> = {
   IN_PROGRESS: "bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300",
   BLOCKED: "bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300",
   DONE: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300",
-};
-
-const CATEGORY_LABEL: Record<ImportantNote["category"], string> = {
-  QUERY: "SQL Query",
-  BOSS_NOTE: "Arahan Atasan",
-  TESTING: "UAT / Testing",
-  GENERAL: "Lainnya",
 };
 
 function todayStr() {
@@ -98,6 +109,15 @@ function formatDateBadge(dateStr: string) {
   return d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
 }
 
+function readImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar"));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function WorkspacePage() {
   const router = useRouter();
 
@@ -116,18 +136,23 @@ export default function WorkspacePage() {
 
   // Notes state
   const [notes, setNotes] = useState<ImportantNote[]>([]);
+  const [labels, setLabels] = useState<NoteLabel[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(true);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<"ALL" | ImportantNote["category"]>("ALL");
+  const [labelFilter, setLabelFilter] = useState<string>("ALL");
+  const [showLabelManager, setShowLabelManager] = useState(false);
   const [showNoteForm, setShowNoteForm] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteContent, setNoteContent] = useState("");
-  const [noteCategory, setNoteCategory] = useState<ImportantNote["category"]>("GENERAL");
+  const [noteLabelId, setNoteLabelId] = useState<string>("");
   const [noteIsCode, setNoteIsCode] = useState(false);
   const [noteIsPinned, setNoteIsPinned] = useState(false);
+  const [noteImages, setNoteImages] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const noteFileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchTasks = useCallback(async () => {
     setLoadingTasks(true);
@@ -159,10 +184,22 @@ export default function WorkspacePage() {
     }
   }, []);
 
+  const fetchLabels = useCallback(async () => {
+    try {
+      const res = await fetch("/api/note-labels", { cache: "no-store" });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || "Gagal memuat label");
+      setLabels(data.data || []);
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : "Gagal memuat label");
+    }
+  }, []);
+
   useEffect(() => {
     fetchTasks();
     fetchNotes();
-  }, [fetchTasks, fetchNotes]);
+    fetchLabels();
+  }, [fetchTasks, fetchNotes, fetchLabels]);
 
   // ---- Daily task handlers ----
 
@@ -194,10 +231,10 @@ export default function WorkspacePage() {
   const updateTask = async (id: string, payload: Partial<DailyTask>) => {
     setTaskError(null);
     try {
-      const res = await fetch("/api/daily-tasks", {
+      const res = await fetch(`/api/daily-tasks/${encodeURIComponent(id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, ...payload }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "Gagal memperbarui task");
@@ -211,7 +248,7 @@ export default function WorkspacePage() {
     if (!confirm("Hapus task ini?")) return;
     setTaskError(null);
     try {
-      const res = await fetch(`/api/daily-tasks?id=${encodeURIComponent(id)}`, {
+      const res = await fetch(`/api/daily-tasks/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -270,9 +307,10 @@ export default function WorkspacePage() {
     setEditingNoteId(null);
     setNoteTitle("");
     setNoteContent("");
-    setNoteCategory("GENERAL");
+    setNoteLabelId("");
     setNoteIsCode(false);
     setNoteIsPinned(false);
+    setNoteImages([]);
   };
 
   const openNewNoteForm = () => {
@@ -284,10 +322,61 @@ export default function WorkspacePage() {
     setEditingNoteId(note.id);
     setNoteTitle(note.title);
     setNoteContent(note.content);
-    setNoteCategory(note.category);
+    setNoteLabelId(note.label_id || "");
     setNoteIsCode(note.is_code);
     setNoteIsPinned(note.is_pinned);
+    setNoteImages(note.images || []);
     setShowNoteForm(true);
+  };
+
+  const addNoteImages = async (files: File[]) => {
+    if (files.length === 0) return;
+    setNoteError(null);
+    const room = MAX_NOTE_IMAGES - noteImages.length;
+    if (room <= 0) {
+      setNoteError(`Maksimal ${MAX_NOTE_IMAGES} gambar per catatan.`);
+      return;
+    }
+    const accepted: string[] = [];
+    for (const file of files.slice(0, room)) {
+      if (!ALLOWED_NOTE_IMAGE_TYPES.includes(file.type.toLowerCase())) {
+        setNoteError("Format gambar harus PNG, JPG, JPEG, atau WEBP.");
+        continue;
+      }
+      if (file.size > MAX_NOTE_IMAGE_BYTES) {
+        setNoteError(`Ukuran ${file.name} melebihi 2 MB.`);
+        continue;
+      }
+      try {
+        accepted.push(await readImageAsDataUrl(file));
+      } catch (err) {
+        setNoteError(err instanceof Error ? err.message : "Gagal membaca gambar");
+      }
+    }
+    if (accepted.length > 0) {
+      setNoteImages((prev) => [...prev, ...accepted].slice(0, MAX_NOTE_IMAGES));
+    }
+  };
+
+  const handleNoteImageSelect = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    await addNoteImages(files);
+  };
+
+  const handleNotePaste = async (e: React.ClipboardEvent<HTMLFormElement>) => {
+    const files = Array.from(e.clipboardData?.files || []).filter((f) =>
+      f.type.startsWith("image/")
+    );
+    if (files.length === 0) return;
+    e.preventDefault();
+    await addNoteImages(files);
+  };
+
+  const removeNoteImage = (index: number) => {
+    setNoteImages((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleSaveNote = async (e: React.FormEvent) => {
@@ -297,23 +386,28 @@ export default function WorkspacePage() {
     setNoteError(null);
     try {
       const isEdit = Boolean(editingNoteId);
-      const res = await fetch("/api/notes", {
-        method: isEdit ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(isEdit ? { id: editingNoteId } : {}),
-          title,
-          content: noteContent,
-          category: noteCategory,
-          is_code: noteIsCode,
-          is_pinned: noteIsPinned,
-        }),
-      });
+      const res = await fetch(
+        isEdit
+          ? `/api/notes/${encodeURIComponent(editingNoteId as string)}`
+          : "/api/notes",
+        {
+          method: isEdit ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            content: noteContent,
+            label_id: noteLabelId || null,
+            images: noteImages,
+            is_code: noteIsCode,
+            is_pinned: noteIsPinned,
+          }),
+        }
+      );
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "Gagal menyimpan catatan");
       setShowNoteForm(false);
       resetNoteForm();
-      await fetchNotes();
+      await Promise.all([fetchNotes(), fetchLabels()]);
     } catch (err) {
       setNoteError(err instanceof Error ? err.message : "Gagal menyimpan catatan");
     }
@@ -323,12 +417,13 @@ export default function WorkspacePage() {
     if (!confirm("Hapus catatan ini?")) return;
     setNoteError(null);
     try {
-      const res = await fetch(`/api/notes?id=${encodeURIComponent(id)}`, {
+      const res = await fetch(`/api/notes/${encodeURIComponent(id)}`, {
         method: "DELETE",
       });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "Gagal menghapus catatan");
       setNotes((prev) => prev.filter((n) => n.id !== id));
+      fetchLabels();
     } catch (err) {
       setNoteError(err instanceof Error ? err.message : "Gagal menghapus catatan");
     }
@@ -343,10 +438,10 @@ export default function WorkspacePage() {
           return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
         })
     );
-    fetch("/api/notes", {
+    fetch(`/api/notes/${encodeURIComponent(note.id)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: note.id, is_pinned: !note.is_pinned }),
+      body: JSON.stringify({ is_pinned: !note.is_pinned }),
     }).catch(() => {
       fetchNotes();
     });
@@ -365,18 +460,33 @@ export default function WorkspacePage() {
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return notes
-      .filter((n) => categoryFilter === "ALL" || n.category === categoryFilter)
+      .filter((n) => {
+        if (labelFilter === "ALL") return true;
+        if (labelFilter === "NONE") return !n.label_id;
+        return n.label_id === labelFilter;
+      })
       .filter(
         (n) =>
           !q ||
           n.title.toLowerCase().includes(q) ||
-          n.content.toLowerCase().includes(q)
+          n.content.toLowerCase().includes(q) ||
+          (n.label?.name || "").toLowerCase().includes(q)
       )
       .sort((a, b) => {
         if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
         return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
       });
-  }, [notes, search, categoryFilter]);
+  }, [notes, search, labelFilter]);
+
+  useEffect(() => {
+    if (
+      labelFilter !== "ALL" &&
+      labelFilter !== "NONE" &&
+      !labels.some((l) => l.id === labelFilter)
+    ) {
+      setLabelFilter("ALL");
+    }
+  }, [labels, labelFilter]);
 
   // ---- Render helpers ----
 
@@ -713,6 +823,7 @@ export default function WorkspacePage() {
           {showNoteForm && (
             <form
               onSubmit={handleSaveNote}
+              onPaste={handleNotePaste}
               className="mb-4 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 space-y-2"
             >
               <input
@@ -724,24 +835,70 @@ export default function WorkspacePage() {
                 required
               />
               <select
-                value={noteCategory}
-                onChange={(e) =>
-                  setNoteCategory(e.target.value as ImportantNote["category"])
-                }
+                value={noteLabelId}
+                onChange={(e) => setNoteLabelId(e.target.value)}
                 className="w-full text-xs px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
               >
-                <option value="GENERAL">Lainnya</option>
-                <option value="QUERY">SQL Query</option>
-                <option value="BOSS_NOTE">Arahan Atasan</option>
-                <option value="TESTING">UAT / Testing</option>
+                <option value="">Tanpa label</option>
+                {labels.map((label) => (
+                  <option key={label.id} value={label.id}>
+                    {label.name}
+                  </option>
+                ))}
               </select>
               <textarea
                 value={noteContent}
                 onChange={(e) => setNoteContent(e.target.value)}
-                placeholder="Isi catatan atau query SQL..."
+                placeholder="Isi catatan atau query SQL... (bisa paste screenshot langsung di sini)"
                 rows={4}
                 className="w-full text-xs font-mono px-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
               />
+
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={noteFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/jpg,image/webp"
+                    multiple
+                    className="hidden"
+                    onChange={handleNoteImageSelect}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => noteFileInputRef.current?.click()}
+                    disabled={noteImages.length >= MAX_NOTE_IMAGES}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-600 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-40"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" /> Upload Gambar
+                  </button>
+                  <span className="text-[11px] text-zinc-500">
+                    {noteImages.length}/{MAX_NOTE_IMAGES} • maks 2 MB • atau Ctrl+V
+                  </span>
+                </div>
+                {noteImages.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {noteImages.map((src, idx) => (
+                      <div key={idx} className="relative">
+                        <img
+                          src={src}
+                          alt={`Lampiran ${idx + 1}`}
+                          className="w-20 h-20 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removeNoteImage(idx)}
+                          className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-900 text-white flex items-center justify-center hover:bg-red-600"
+                          title="Hapus gambar"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center gap-4 text-xs">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -781,7 +938,7 @@ export default function WorkspacePage() {
             </form>
           )}
 
-          {/* Search & category chips */}
+          {/* Search & label chips */}
           <div className="mb-3 space-y-2">
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
@@ -789,32 +946,48 @@ export default function WorkspacePage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari catatan atau query SQL..."
+                placeholder="Cari catatan, label, atau query SQL..."
                 className="w-full text-sm pl-9 pr-3 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-red-500/30 focus:border-red-500"
               />
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  ["ALL", "Semua"],
-                  ["QUERY", "SQL Query"],
-                  ["BOSS_NOTE", "Arahan Atasan"],
-                  ["TESTING", "UAT / Testing"],
-                  ["GENERAL", "Lainnya"],
-                ] as const
-              ).map(([val, label]) => (
+            <div className="flex items-center gap-2">
+              <div className="flex flex-wrap gap-1.5 flex-1">
                 <button
-                  key={val}
-                  onClick={() => setCategoryFilter(val)}
+                  onClick={() => setLabelFilter("ALL")}
                   className={`px-2.5 py-1 text-xs rounded-full border transition ${
-                    categoryFilter === val
+                    labelFilter === "ALL"
                       ? "bg-red-600 text-white border-red-600"
                       : "border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                   }`}
                 >
-                  {label}
+                  Semua
                 </button>
-              ))}
+                {labels.map((label) => {
+                  const styles = labelColorClasses(label.color);
+                  const active = labelFilter === label.id;
+                  return (
+                    <button
+                      key={label.id}
+                      onClick={() => setLabelFilter(label.id)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full border transition ${
+                        active
+                          ? "border-red-500 ring-1 ring-red-500/30"
+                          : "border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                      } ${styles.chip}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${styles.dot}`} />
+                      {label.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                onClick={() => setShowLabelManager(true)}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-full border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                title="Kelola label"
+              >
+                <Tag className="w-3.5 h-3.5" /> Kelola Label
+              </button>
             </div>
           </div>
 
@@ -837,7 +1010,9 @@ export default function WorkspacePage() {
           ) : (
             <div className="space-y-3 overflow-y-auto max-h-[55vh] pr-1">
               {filteredNotes.map((note) => {
-                const isCode = note.is_code || note.category === "QUERY";
+                const styles = note.label
+                  ? labelColorClasses(note.label.color)
+                  : null;
                 return (
                   <div
                     key={note.id}
@@ -855,9 +1030,18 @@ export default function WorkspacePage() {
                               <Pin className="w-3 h-3" /> Disematkan
                             </span>
                           )}
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300">
-                            {CATEGORY_LABEL[note.category] || note.category}
-                          </span>
+                          {note.label ? (
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded ${styles?.chip}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${styles?.dot}`} />
+                              {note.label.name}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-200 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300">
+                              Tanpa Label
+                            </span>
+                          )}
                         </div>
                         <h3 className="font-medium text-sm mt-1 break-words">
                           {note.title}
@@ -901,7 +1085,7 @@ export default function WorkspacePage() {
                       </div>
                     </div>
 
-                    {isCode ? (
+                    {note.is_code ? (
                       <div className="mt-2 relative">
                         <pre className="text-xs font-mono bg-zinc-900 text-zinc-100 rounded-lg p-3 pr-12 overflow-x-auto whitespace-pre-wrap break-words">
                           {note.content}
@@ -928,6 +1112,26 @@ export default function WorkspacePage() {
                         </p>
                       )
                     )}
+
+                    {note.images && note.images.length > 0 && (
+                      <div className="mt-2 grid grid-cols-3 gap-2">
+                        {note.images.map((src, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setLightboxImage(src)}
+                            className="relative group aspect-square rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-700"
+                            title="Buka pratinjau"
+                          >
+                            <img
+                              src={src}
+                              alt={`Lampiran ${idx + 1} - ${note.title}`}
+                              className="w-full h-full object-cover group-hover:scale-105 transition"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -940,10 +1144,41 @@ export default function WorkspacePage() {
         onDataChanged={() => {
           fetchTasks();
           fetchNotes();
+          fetchLabels();
         }}
         suggestions={WORKSPACE_SUGGESTIONS}
         subtitle="AI Assistant • Kerja & Timesheet"
       />
+
+      <LabelManagerModal
+        open={showLabelManager}
+        labels={labels}
+        onClose={() => setShowLabelManager(false)}
+        onChanged={async () => {
+          await Promise.all([fetchLabels(), fetchNotes()]);
+        }}
+      />
+
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            onClick={() => setLightboxImage(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white"
+            title="Tutup pratinjau"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxImage}
+            alt="Pratinjau lampiran"
+            className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ model User {
   settings        Settings?
   daily_tasks     DailyTask[]
   important_notes ImportantNote[]
+  note_labels     NoteLabel[]
 }
 
 model Task {
@@ -69,17 +70,35 @@ model DailyTask {
   @@index([user_id, status])
 }
 
+model NoteLabel {
+  id         String   @id @default(uuid())
+  user_id    String
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  name       String
+  color      String   @default("slate") // blue, amber, emerald, rose, violet, slate, atau hex
+  is_default Boolean  @default(false)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  notes      ImportantNote[]
+
+  @@unique([user_id, name])
+  @@index([user_id])
+}
+
 model ImportantNote {
-  id                String   @id @default(uuid())
+  id                String     @id @default(uuid())
   user_id           String
-  user              User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user              User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  label_id          String?
+  label             NoteLabel? @relation(fields: [label_id], references: [id], onDelete: SetNull)
   title             String
-  content           String   @db.Text
-  category          String   @default("GENERAL") // "QUERY", "BOSS_NOTE", "TESTING", "GENERAL"
-  is_code           Boolean  @default(false)
-  is_pinned         Boolean  @default(false)
-  created_at        DateTime @default(now())
-  updated_at        DateTime @updatedAt
+  content           String     @db.Text
+  images            String[]   @default([])
+  is_code           Boolean    @default(false)
+  is_pinned         Boolean    @default(false)
+  created_at        DateTime   @default(now())
+  updated_at        DateTime   @updatedAt
 
   @@index([user_id, is_pinned, updated_at])
+  @@index([user_id, label_id])
 }
